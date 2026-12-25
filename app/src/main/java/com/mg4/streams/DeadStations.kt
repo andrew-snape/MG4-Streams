@@ -9,8 +9,8 @@ import java.util.Locale
 /**
  * Stations that failed today on the current kind of connection ("dead"). Previous/next skip them;
  * tapping one still plays it. A station counts as dead only for the day and the connection it
- * failed on: Seven can be blocked on the car's internet and fine on a hotspot. Playing a station
- * successfully clears it. Prefs file "dead_stations": url -> "yyyy-MM-dd|<NetKind.key>".
+ * failed on: Seven can be blocked on the car's internet and fine on a hotspot, or refused before
+ * the Tailscale relay is up and fine through it. Playing a station successfully clears it. Prefs file "dead_stations": url -> "yyyy-MM-dd|<connection>".
  */
 object DeadStations {
 
@@ -20,7 +20,7 @@ object DeadStations {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun mark(context: Context, url: String) {
-        prefs(context).edit().putString(url, stamp(today(), NetKind.current(context).key)).apply()
+        prefs(context).edit().putString(url, stamp(today(), connection(context))).apply()
     }
 
     fun clear(context: Context, url: String) {
@@ -32,12 +32,16 @@ object DeadStations {
     fun current(context: Context): Set<String> {
         val prefs = prefs(context)
         val day = today()
-        val now = stamp(day, NetKind.current(context).key)
+        val now = stamp(day, connection(context))
         val all = prefs.all
         val old = all.filter { (_, v) -> (v as? String)?.substringBefore('|') != day }.keys
         if (old.isNotEmpty()) prefs.edit().apply { old.forEach { remove(it) } }.apply()
         return all.filter { (_, v) -> v == now }.keys
     }
+
+    private fun connection(context: Context) = connectionKey(NetKind.current(context).key, Tailnet.inUse)
+
+    fun connectionKey(kind: String, relay: Boolean) = if (relay) "$kind+relay" else kind
 
     fun stamp(day: String, kind: String) = "$day|$kind"
 

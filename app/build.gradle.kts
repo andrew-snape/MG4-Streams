@@ -13,8 +13,8 @@ android {
         targetSdk = 28
         versionCode = 16
         versionName = "0.7.2"
-        // The head unit is ARM (MediaTek MT2712); drop the x86 copies of the FFmpeg library.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        // The head unit is 64-bit ARM, so ship that alone.
+        ndk { abiFilters += "arm64-v8a" }
         // GitHub "owner/repo" the in-app updater checks for releases. Change it in a fork.
         buildConfigField("String", "UPDATE_REPO", "\"andrew-snape/MG4-Streams\"")
     }

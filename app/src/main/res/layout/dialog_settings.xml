@@ -164,6 +164,12 @@
             android:text="Network check (tests the station on screen)" />
 
         <Button
+            android:id="@+id/saveReportButton"
+            android:layout_width="match_parent"
+            android:layout_height="88dp"
+            android:text="Save report to USB (network check and playback log)" />
+
+        <Button
             android:id="@+id/relayButton"
             android:layout_width="match_parent"
             android:layout_height="88dp"

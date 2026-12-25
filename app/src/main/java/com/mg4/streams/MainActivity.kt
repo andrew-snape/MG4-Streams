@@ -220,9 +220,16 @@ class MainActivity : ComponentActivity() {
     /** Bumped in onStart and onStop, so a gear read from an earlier visible period is ignored. */
     private var gateGeneration = 0
 
+    private var relayInUse = false
+
     private val pollGate = object : Runnable {
         override fun run() {
             gearGate.connect(this@MainActivity)
+            // Stations refused before the relay came up are worth trying again through it.
+            if (Tailnet.inUse != relayInUse) {
+                relayInUse = Tailnet.inUse
+                refreshDead()
+            }
             if (gearReadInFlight) {
                 // The previous read has not returned, so the gear is unknown: fail closed.
                 setVideoAllowed(false)
@@ -252,6 +259,10 @@ class MainActivity : ComponentActivity() {
 
     private val openAuthKey = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { signInWithKeyFile(it) }
+    }
+
+    private val saveReport = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        uri?.let { writeReport(it) }
     }
 
     private val updater by lazy { Updater(applicationContext) }
@@ -341,6 +352,7 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backCallback)
 
         prefs = getSharedPreferences("mg4_streams", Context.MODE_PRIVATE)
+        PlayLog.install(this)
         Tailnet.install(this)
         slotFiles = mapOf(
             Tab.RADIO to File(filesDir, "radio.m3u"),
@@ -915,7 +927,7 @@ class MainActivity : ComponentActivity() {
 
     /** Downloads every address and joins them into one playlist. Throws if any fails. */
     private fun fetchAll(urls: List<String>): String {
-        val text = urls.joinToString("\n") { fetchText(it) }
+        val text = urls.joinToString("\n") { M3uParser.requireStations(fetchText(it)) }
         if (text.length > MAX_PLAYLIST_BYTES) throw IllegalStateException("playlists are larger than 8 MB together")
         return text
     }
@@ -1031,7 +1043,7 @@ class MainActivity : ComponentActivity() {
                 val stream = contentResolver.openInputStream(uri)
                     ?: throw IllegalStateException("Could not open file")
                 val text = stream.use { readCapped(it) }
-                saveAtomically(slotFiles.getValue(slot), text)
+                saveAtomically(slotFiles.getValue(slot), M3uParser.requireStations(text))
                 saveUrls(slot, emptyList())
                 val texts = readSavedLists()
                 runOnUiThread { if (!isDestroyed) setPlaylistText(texts, forceGuide = true) }
@@ -1090,7 +1102,7 @@ class MainActivity : ComponentActivity() {
         updateStatus()
         worker.execute {
             try {
-                saveAtomically(slotFiles.getValue(slot), fetchText(address))
+                saveAtomically(slotFiles.getValue(slot), M3uParser.requireStations(fetchText(address)))
                 saveUrls(slot, listOf(address))
                 val texts = readSavedLists()
                 runOnUiThread { if (!isDestroyed) setPlaylistText(texts, forceGuide = true) }
@@ -1229,6 +1241,12 @@ class MainActivity : ComponentActivity() {
         view.findViewById<Button>(R.id.netCheckButton).setOnClickListener {
             dialog.dismiss()
             runNetworkCheck()
+        }
+        view.findViewById<Button>(R.id.saveReportButton).setOnClickListener {
+            dialog.dismiss()
+            val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(Date())
+            runCatching { saveReport.launch("mg4-streams-report-$stamp.txt") }
+                .onFailure { Toast.makeText(this, "No file picker on this unit: ${it.message}", Toast.LENGTH_LONG).show() }
         }
         view.findViewById<Button>(R.id.relayButton).setOnClickListener {
             dialog.dismiss()
@@ -1382,6 +1400,33 @@ class MainActivity : ComponentActivity() {
                     .show()
             }
         }.apply { isDaemon = true; name = "netcheck" }.start()
+    }
+
+    /** Settings > Save report to USB: the network check, data use and the playback log in one file. */
+    private fun writeReport(uri: Uri) {
+        message = "Saving the report (can take a minute)..."
+        updateStatus()
+        val channel = currentChannel?.takeIf { it.source != Tab.USB }
+        Thread {
+            val result = runCatching {
+                val check = runCatching { NetCheck.run(applicationContext, channel) }.getOrElse { "failed: ${it.message}" }
+                val text = buildString {
+                    appendLine("MG4 Streams ${BuildConfig.VERSION_NAME} report, ${Date()}")
+                    appendLine("Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.SUPPORTED_ABIS.joinToString()}")
+                    appendLine("\n==== Network check ====\n$check")
+                    appendLine("==== Data use ====\n${DataUsage.summary(applicationContext)}")
+                    appendLine("\n==== Playback log (newest last) ====\n${PlayLog.text()}")
+                }
+                val out = contentResolver.openOutputStream(uri, "wt") ?: throw IllegalStateException("could not open the file")
+                out.use { it.write(text.toByteArray()) }
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                message = result.exceptionOrNull()?.let { "Report not saved: ${it.message}" }
+                updateStatus()
+                if (result.isSuccess) Toast.makeText(this, "Report saved", Toast.LENGTH_LONG).show()
+            }
+        }.apply { isDaemon = true; name = "report" }.start()
     }
 
     // ---- App updates -------------------------------------------------------------------------

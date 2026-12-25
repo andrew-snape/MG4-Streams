@@ -65,7 +65,7 @@ fi
 if [[ $LOCAL == 0 ]]; then
   ./gradlew --no-daemon -q testDebugUnitTest lintDebug
 else
-  KEYS="$HOME/Documents/GitHub/DiPlay-MG4/tools"
+  KEYS="$HOME/Developer/DiPlay-MG4/tools"
   [[ -f "$KEYS/platform.pk8" && -f "$KEYS/platform.x509.pem" ]] || { echo "Platform key not found in $KEYS"; exit 1; }
   APKSIGNER=$(ls ~/Library/Android/sdk/build-tools/*/apksigner | sort -V | tail -1)
   OUT="dist/MG4Streams-$VERSION-platform.apk"

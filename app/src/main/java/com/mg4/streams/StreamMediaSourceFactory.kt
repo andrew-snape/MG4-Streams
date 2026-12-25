@@ -7,6 +7,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
@@ -63,20 +64,20 @@ class StreamMediaSourceFactory(private val context: Context) : MediaSource.Facto
             .setReadTimeoutMs(READ_TIMEOUT_MS)
         agent?.let { http.setUserAgent(it) }
         referrer?.let { http.setDefaultRequestProperties(mapOf("Referer" to it)) }
-        val dataSource = DefaultDataSource.Factory(context, http)
+        val base = DefaultDataSource.Factory(context, http)
 
         val local = mediaItem.localConfiguration
         val isHls = local != null &&
             Util.inferContentTypeForUriAndMimeType(local.uri, local.mimeType) == C.CONTENT_TYPE_HLS
         if (isHls) {
-            val hls = HlsMediaSource.Factory(dataSource)
+            val hls = HlsMediaSource.Factory(DataSource.Factory { StreamDataSource(base.createDataSource(), endless = false) })
                 .setPlaylistParserFactory(LowestFirstParserFactory())
                 .setLoadErrorHandlingPolicy(loadErrorPolicy)
             drmProvider?.let { hls.setDrmSessionManagerProvider(it) }
             return hls.createMediaSource(mediaItem)
         }
 
-        val factory = DefaultMediaSourceFactory(dataSource)
+        val factory = DefaultMediaSourceFactory(DataSource.Factory { StreamDataSource(base.createDataSource(), endless = true) })
             .setLoadErrorHandlingPolicy(loadErrorPolicy)
         drmProvider?.let { factory.setDrmSessionManagerProvider(it) }
         return factory.createMediaSource(mediaItem)

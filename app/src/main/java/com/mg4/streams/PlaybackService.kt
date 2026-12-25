@@ -77,7 +77,11 @@ class PlaybackService : MediaSessionService() {
     private val settleRunnable = Runnable { updateGate() }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) = onNetworkMaybeUp()
+        override fun onAvailable(network: Network) {
+            PlayLog.add("Connection: ${NetKind.current(this@PlaybackService).label}")
+            onNetworkMaybeUp()
+        }
+        override fun onLost(network: Network) = PlayLog.add("Connection lost")
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = onNetworkMaybeUp()
     }
 
@@ -113,6 +117,8 @@ class PlaybackService : MediaSessionService() {
         override fun onPlayerError(error: PlaybackException) = handleError(error)
 
         override fun onPlaybackStateChanged(state: Int) {
+            if (state == Player.STATE_BUFFERING && readySince != 0L) PlayLog.add("Stalled: ${stationName()}")
+            if (state == Player.STATE_READY && readySince == 0L) PlayLog.add("Playing: ${stationName()}")
             when (state) {
                 Player.STATE_ENDED -> usbKey?.let { UsbPositions.markWatched(this@PlaybackService, it, usbDurationMs) }
                 Player.STATE_READY -> {
@@ -150,6 +156,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            PlayLog.add("Selected: ${stationName()}")
             resetRetries(clearStatus = true)
             handler.removeCallbacks(dropRunnable)
             droppedThisItem = false
@@ -209,6 +216,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        PlayLog.install(this)
+        PlayLog.add("Player started, version ${BuildConfig.VERSION_NAME}")
         Tailnet.install(this) // before the player makes its first request
         // Media/music audio attributes with audio focus handling: starting a station asks the
         // system for audio focus, so other media (FM, Bluetooth, other apps) pauses or stops.
@@ -283,6 +292,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun handleErrorInner(error: PlaybackException) {
         val reason = describe(error)
+        PlayLog.add("Error: ${stationName()}: $reason (${error.errorCodeName})")
         handler.removeCallbacks(retryRunnable)
         networkRetryQueued = false
         if (fileOf(player.currentMediaItem) != null) {
@@ -377,6 +387,9 @@ class PlaybackService : MediaSessionService() {
         usbDurationMs = duration
         UsbPositions.save(this, key, player.currentPosition, duration)
     }
+
+    /** The playlist's name for the current station, for [PlayLog]. */
+    private fun stationName(): String = player.currentMediaItem?.mediaMetadata?.title?.toString() ?: "nothing"
 
     private fun currentUrl(): String? = player.currentMediaItem?.let { item ->
         item.mediaId.takeIf { it.startsWith("http", true) } ?: item.localConfiguration?.uri?.toString()
@@ -555,6 +568,8 @@ class PlaybackService : MediaSessionService() {
         var cause: Throwable? = error.cause
         while (cause != null) {
             if (cause is UnknownHostException || cause is SocketTimeoutException) return true
+            // Through the relay these come from its own proxy (home computer unreachable).
+            if (cause is HttpDataSource.InvalidResponseCodeException && cause.responseCode in 502..504 && Tailnet.inUse) return true
             cause = cause.cause
         }
         return false
@@ -569,6 +584,7 @@ class PlaybackService : MediaSessionService() {
     private fun setStatus(text: String?) {
         val current = session?.sessionExtras?.getString(EXTRA_STATUS)
         if (current == text) return
+        text?.let { PlayLog.add("Status: $it") }
         session?.setSessionExtras(Bundle().apply { text?.let { putString(EXTRA_STATUS, it) } })
     }
 

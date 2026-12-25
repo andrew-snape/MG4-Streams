@@ -81,6 +81,55 @@ object Tailnet {
     val mode: Mode get() = Mode.of(prefs.getString(PREF_MODE, null))
     val exitNodeName: String get() = prefs.getString(PREF_EXIT, "").orEmpty()
 
+    /** When the head unit last came online (monotonic ms), or 0 while offline. */
+    @Volatile private var onlineSince = 0L
+
+    /** True while the app's requests go through the relay on the current connection. */
+    val inUse: Boolean get() = installed && status.usable && appliesTo(mode, onCarInternet)
+
+    private fun appliesTo(mode: Mode, car: Boolean) = when (mode) {
+        Mode.OFF -> false
+        Mode.CAR -> car
+        Mode.ALWAYS -> true
+    }
+
+    /**
+     * Holds a stream's request while the relay is still starting, for at most [START_WAIT_MS]
+     * after the head unit came online. At car start the last station used to go out directly,
+     * through Germany, and be refused. Blocking: the player calls it on its loading thread.
+     */
+    fun awaitReady() {
+        if (!installed || mode == Mode.OFF || status.usable) return
+        val began = now()
+        while (true) {
+            val kind = NetKind.current(app)
+            noteOnline(kind)
+            val since = onlineSince
+            val online = if (since == 0L) -1L else now() - since
+            if (!shouldWait(mode, kind, status, exitNodeName, online)) break
+            Thread.sleep(250)
+        }
+        val waited = now() - began
+        if (waited >= 250) PlayLog.add("Waited $waited ms for the relay: ${if (status.usable) "ready" else "not ready (${status.state}), going direct"}")
+    }
+
+    /** [onlineMs]: how long the head unit has been online; negative while offline. */
+    internal fun shouldWait(mode: Mode, kind: NetKind, status: Status, exitNode: String, onlineMs: Long): Boolean =
+        kind != NetKind.NONE && appliesTo(mode, kind == NetKind.CAR) &&
+            !status.usable && exitNode.isNotEmpty() && status.state !in CANT_START &&
+            onlineMs in 0 until START_WAIT_MS
+
+    @Synchronized
+    private fun noteOnline(kind: NetKind) {
+        if (kind == NetKind.NONE) onlineSince = 0L else if (onlineSince == 0L) onlineSince = now()
+    }
+
+    private fun now() = System.nanoTime() / 1_000_000
+
+    /** States that need the user, so waiting won't help. */
+    private val CANT_START = setOf("NeedsLogin", "NeedsMachineAuth", "Error")
+    internal const val START_WAIT_MS = 20_000L
+
     /** Call from every entry point (activity, service). Starts the node if the relay is on. */
     @Synchronized
     fun install(context: Context) {
@@ -214,7 +263,10 @@ object Tailnet {
     /** Never throws: an exception would cancel the scheduled refresh. */
     private fun refresh() {
         runCatching { ensureSelector() }
-        onCarInternet = runCatching { NetKind.current(app) == NetKind.CAR }.getOrDefault(false)
+        val before = inUse
+        val kind = runCatching { NetKind.current(app) }.getOrDefault(NetKind.NONE)
+        onCarInternet = kind == NetKind.CAR
+        noteOnline(kind)
         val n = node ?: return
         status = runCatching {
             val o = JSONObject(n.status())
@@ -228,6 +280,7 @@ object Tailnet {
                 proxyPort = o.optInt("proxyPort"),
             )
         }.getOrElse { Status(state = "Error", error = describe(it)) }
+        if (inUse != before) PlayLog.add(if (inUse) "Relay now in use" else "Relay no longer in use (${status.state})")
     }
 
     private fun describe(t: Throwable): String = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
@@ -240,11 +293,7 @@ object Tailnet {
             val s = status
             val use = (scheme == "http" || scheme == "https") && host != null &&
                 host != "localhost" && !host.startsWith("127.") && s.usable &&
-                when (mode) {
-                    Mode.OFF -> false
-                    Mode.CAR -> onCarInternet
-                    Mode.ALWAYS -> true
-                }
+                appliesTo(mode, onCarInternet)
             if (use) return listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", s.proxyPort)))
             return fallback?.select(uri) ?: listOf(Proxy.NO_PROXY)
         }

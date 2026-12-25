@@ -23,10 +23,10 @@ go build -o "$tools/gomobile" golang.org/x/mobile/cmd/gomobile
 go build -o "$tools/gobind" golang.org/x/mobile/cmd/gobind
 export PATH="$tools:$PATH"
 
-# arm64 and 32-bit arm: the app ships both (abiFilters), and the head unit may run it as either.
+# arm64 only, like the app (abiFilters): the head unit is 64-bit.
 # Package mg4tailnet becomes com.mg4.streams.tailnet.Mg4tailnet / .Node in Java.
 gomobile bind \
-    -target=android/arm64,android/arm \
+    -target=android/arm64 \
     -androidapi=28 \
     -javapkg=com.mg4.streams.tailnet \
     -trimpath \

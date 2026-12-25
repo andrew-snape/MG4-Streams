@@ -28,6 +28,17 @@ data class Playlist(val channels: List<Channel>, val epgUrls: List<String>)
  */
 object M3uParser {
 
+    /**
+     * [text] if it is a playlist with at least one station, else throws. A Wi-Fi login page
+     * arrives as a normal download, and must never replace a saved list.
+     */
+    fun requireStations(text: String): String {
+        val start = text.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        if (start.startsWith("<")) throw IllegalStateException("got a web page, not a playlist (a Wi-Fi login page?). Kept the old list")
+        if (parse(text).isEmpty()) throw IllegalStateException("no stations in it. Kept the old list")
+        return text
+    }
+
     fun parse(text: String): List<Channel> = parsePlaylist(text).channels
 
     fun parsePlaylist(text: String): Playlist {
