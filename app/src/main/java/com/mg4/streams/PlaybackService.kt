@@ -1,9 +1,12 @@
 package com.mg4.streams
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -11,9 +14,10 @@ import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Metadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
@@ -28,6 +32,9 @@ import androidx.media3.decoder.ffmpeg.FfmpegAudioRenderer
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import java.io.File
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsManifest
+import androidx.media3.extractor.metadata.icy.IcyInfo
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import java.net.SocketTimeoutException
@@ -110,8 +117,10 @@ class PlaybackService : MediaSessionService() {
 
     // ---- Album art ----
     private val artExecutor = Executors.newSingleThreadExecutor()
-    /** The stream title the art was last looked up for. Read on [artExecutor] too. */
+    /** The song or show the station last sent ([SongInfo.line]). Read on [artExecutor] too. */
     @Volatile private var artTitle: String? = null
+    /** Whether [PlayLog] already says where this station's song titles come from. */
+    private var titleSourceLogged = false
 
     private val retryListener = object : Player.Listener {
         override fun onPlayerError(error: PlaybackException) = handleError(error)
@@ -161,7 +170,9 @@ class PlaybackService : MediaSessionService() {
             handler.removeCallbacks(dropRunnable)
             droppedThisItem = false
             artTitle = null
+            titleSourceLogged = false
             sessionPlayer.setArtwork(null)
+            sessionPlayer.setLine(null)
             onUsbItem(mediaItem)
             if (fileOf(mediaItem) == null) onStationChanged(reason)
             // A new station starts from scratch: hold background downloads until it settles.
@@ -169,7 +180,24 @@ class PlaybackService : MediaSessionService() {
             updateGate()
         }
 
-        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) = maybeLookUpArt(mediaMetadata)
+        /** Song titles in the stream: ICY (Icecast, Shoutcast, StreamTheWorld) or ID3 tags in HLS. */
+        override fun onMetadata(metadata: Metadata) {
+            var id3Title: String? = null
+            var id3Artist: String? = null
+            for (i in 0 until metadata.length()) {
+                when (val entry = metadata.get(i)) {
+                    is IcyInfo -> entry.title?.let { onStreamTitle(it, "ICY") }
+                    is TextInformationFrame -> when (entry.id) {
+                        "TIT2", "TT2" -> id3Title = entry.values.firstOrNull()
+                        "TPE1", "TP1" -> id3Artist = entry.values.firstOrNull()
+                    }
+                }
+            }
+            SongInfo.join(id3Title, id3Artist)?.let { onStreamTitle(it, "ID3") }
+        }
+
+        /** A live HLS playlist was read again. */
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) = readSegmentTitle()
 
         override fun onTrackSelectionParametersChanged(parameters: TrackSelectionParameters) {
             val videoOff = C.TRACK_TYPE_VIDEO in parameters.disabledTrackTypes
@@ -257,8 +285,13 @@ class PlaybackService : MediaSessionService() {
             .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
             .build()
         player.addListener(retryListener)
-        sessionPlayer = ArtworkPlayer(player)
-        session = MediaSession.Builder(this, sessionPlayer).build()
+        sessionPlayer = ArtworkPlayer(player, Uri.parse("android.resource://$packageName/${R.drawable.logo_art}"))
+        // Touching the media notification opens the app.
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaSession.Builder(this, sessionPlayer).setSessionActivity(open).build()
 
         connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         runCatching { connectivity.registerDefaultNetworkCallback(networkCallback, handler) }
@@ -464,19 +497,37 @@ class PlaybackService : MediaSessionService() {
      * New stream title: look up its cover art (iTunes) and show it through the session, so the
      * screen and the notification show it. Station logo otherwise. Off in Settings means logos only.
      */
-    private fun maybeLookUpArt(metadata: MediaMetadata) {
+    /**
+     * What the station says is playing ([text]), from [source] (for the log). ExoPlayer drops it in
+     * favour of the station's name, so it goes to the session by hand (see [ArtworkPlayer]).
+     */
+    private fun onStreamTitle(text: String?, source: String) {
         val item = player.currentMediaItem ?: return
         if (fileOf(item) != null) return // USB: the file's own metadata only
-        val title = metadata.title?.toString()?.trim().orEmpty()
-        if (title == artTitle) return
-        artTitle = title
-        val station = item.mediaMetadata.title?.toString()
-        val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ALBUM_ART, true)
-        if (!enabled || title.isEmpty() || title == station || AlbumArt.searchTerm(title) == null) {
-            sessionPlayer.setArtwork(null)
-            return
+        if (!titleSourceLogged) {
+            titleSourceLogged = true
+            PlayLog.add("Song titles: $source") // never the titles themselves
         }
-        val mediaId = item.mediaId
+        val line = SongInfo.line(text, item.mediaMetadata.title?.toString())
+        if (line == artTitle) return
+        // The old song's cover goes with it.
+        artTitle = line
+        sessionPlayer.setArtwork(null)
+        sessionPlayer.setLine(line)
+        line?.let { lookUpArt(item.mediaId, it) }
+    }
+
+    /** The song named in the HLS playlist, for the segment playing now. */
+    private fun readSegmentTitle() {
+        val segments = (player.currentManifest as? HlsManifest)?.mediaPlaylist?.segments ?: return
+        val positionUs = player.currentPosition * 1_000
+        val segment = segments.lastOrNull { it.relativeStartTimeUs <= positionUs } ?: return
+        SongInfo.fromSegment(segment.title)?.let { onStreamTitle(it, "HLS playlist") }
+    }
+
+    private fun lookUpArt(mediaId: String, title: String) {
+        val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ALBUM_ART, true)
+        if (!enabled || AlbumArt.searchTerm(title) == null) return
         runCatching {
             artExecutor.execute {
                 // Waits behind the station (see NetGate); the song may have changed meanwhile.

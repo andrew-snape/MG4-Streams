@@ -47,14 +47,10 @@ object AlbumArt {
      * "Artist - Song"; station promos, ads and talk usually don't.
      */
     fun searchTerm(title: String): String? {
-        val t = title.trim()
-        val dash = Regex("\\s[-–—]\\s").find(t) ?: return null
-        val artist = t.substring(0, dash.range.first).trim()
-        val song = t.substring(dash.range.last + 1)
-            .replace(Regex("\\s*[(\\[][^)\\]]*[)\\]]"), "") // (Radio Edit), [Live]...
-            .trim()
-        if (artist.isEmpty() || song.isEmpty()) return null
-        return "$artist $song".take(100)
+        val parsed = SongInfo.parse(title) ?: return null
+        val song = parsed.title.replace(Regex("\\s*[(\\[][^)\\]]*[)\\]]"), "").trim() // (Radio Edit), [Live]...
+        if (song.isEmpty()) return null
+        return "${parsed.artist} $song".take(100)
     }
 
     /** The first result's 100 px artwork URL from the JSON, at 600 px. */

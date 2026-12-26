@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sibling of the SnapeOS icon: the same black tile, white outline and sweeping road and green line, in a play shape. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="320" android:viewportHeight="320">
+    <path android:fillColor="#FF000000" android:pathData="M64,0 H256 Q320,0 320,64 V256 Q320,320 256,320 H64 Q0,320 0,256 V64 Q0,0 64,0 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF" android:strokeWidth="23" android:strokeLineJoin="round" android:pathData="M82,124 V94 Q82,54 116,73 L250,146 Q274,160 250,174 L108,252 H70.5" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M70.5,263 C104,196 178,196 250,156 L258,166 L118,250 Z" />
+    <path android:fillColor="#FF00E676" android:pathData="M70.5,172 C116,146 180,162 236,146 C206,178 118,170 70.5,208 Z" />
+</vector>
