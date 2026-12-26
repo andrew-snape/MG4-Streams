@@ -108,6 +108,8 @@ class MainActivity : ComponentActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var logoLoader: LogoLoader
     private lateinit var prefs: android.content.SharedPreferences
+    /** The driver has just opened the app (see [autoplayIfOpened]); false when Android recreates the screen. */
+    private var openedByUser = false
 
     /** Video is allowed only when the latest gear read was P. Starts false (fail closed). */
     private var videoAllowed = false
@@ -291,9 +293,7 @@ class MainActivity : ComponentActivity() {
 
     private val controllerListener = object : Player.Listener {
         override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-            // Stream titles (ICY) replace the station name in the player's metadata.
-            nowPlaying = mediaMetadata.title?.toString()
-                ?.takeIf { it.isNotBlank() && it != currentChannelName }
+            nowPlaying = mediaMetadata.extras?.getString(ArtworkPlayer.EXTRA_LINE)
             updateStatus()
         }
 
@@ -352,6 +352,7 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, backCallback)
 
         prefs = getSharedPreferences("mg4_streams", Context.MODE_PRIVATE)
+        openedByUser = savedInstanceState == null
         PlayLog.install(this)
         Tailnet.install(this)
         slotFiles = mapOf(
@@ -616,9 +617,12 @@ class MainActivity : ComponentActivity() {
                 controller = built
                 built.addListener(controllerListener)
                 adoptItem(built.currentMediaItem)
+                // Already playing (opened from SnapeOS's media card): show its song straight away.
+                nowPlaying = built.mediaMetadata.extras?.getString(ArtworkPlayer.EXTRA_LINE)
                 serviceStatus = built.sessionExtras.getString(PlaybackService.EXTRA_STATUS)
                 applyTrackGate()
                 tryRestore()
+                autoplayIfOpened()
                 updateStatus()
             } catch (e: ExecutionException) {
                 message = "Playback service unavailable: ${e.cause?.message}"
@@ -646,7 +650,7 @@ class MainActivity : ComponentActivity() {
     /**
      * Once both the controller and the lists are ready: if the service already has a station,
      * the screen follows it. Otherwise show the last station, and start it only if the
-     * auto-resume setting is on.
+     * autoplay setting is on.
      */
     private fun tryRestore() {
         val player = controller ?: return
@@ -654,15 +658,37 @@ class MainActivity : ComponentActivity() {
         restoreDone = true
         if (player.currentMediaItem != null) {
             adoptItem(player.currentMediaItem)
+            autoplayIfOpened()
             return
         }
+        openedByUser = false
         val channel = prefs.getString(PREF_LAST_URL, null)?.let { channelsByUrl[it] } ?: return
         currentChannel = channel
         currentChannelName = channel.name
         currentTvgId = channel.tvgId
-        // Auto-resume is on by default, but never for TV (a car start shouldn't start TV audio).
+        // Autoplay is on by default, but never for TV (a car start shouldn't start TV audio).
         val resume = prefs.getBoolean(PREF_AUTO_RESUME, true) && StationLists.tabOf(channel) != Tab.TV
         if (resume) playChannel(channel, presetsOrNull(channel)) else updateStatus()
+    }
+
+    /**
+     * Autoplay when the driver opens the app and it is still in memory with its station stopped.
+     * Radio only: not TV or USB videos. (With nothing loaded yet, [tryRestore] starts the station.)
+     */
+    private fun autoplayIfOpened() {
+        if (!openedByUser || !restoreDone || controller?.isConnected != true) return
+        openedByUser = false
+        val channel = currentChannel ?: return
+        if (!prefs.getBoolean(PREF_AUTO_RESUME, true) || isPlayingUi()) return
+        if (channel.source == Tab.USB || StationLists.tabOf(channel) == Tab.TV) return
+        resume()
+    }
+
+    /** Opened again from SnapeOS (its icon or the media card) or the notification. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openedByUser = true
+        autoplayIfOpened()
     }
 
     /** The preset list if [channel] is in it (so steering-wheel next/previous steps presets). */
@@ -1477,9 +1503,13 @@ class MainActivity : ComponentActivity() {
     private fun offerUpdate(release: Updater.Release) {
         message = null
         val notes = release.notes.take(600).ifEmpty { "No release notes." }
+        // SnapeOS can install it by itself; this app can only download it.
+        val easier = if (SnapeOs.installed(this)) {
+            "Easier: in SnapeOS, open Settings > My apps and update MG4 Streams there.\n\n"
+        } else ""
         AlertDialog.Builder(this)
             .setTitle("Update to ${release.tag}?")
-            .setMessage("You have ${BuildConfig.VERSION_NAME}.\n\n$notes")
+            .setMessage("You have ${BuildConfig.VERSION_NAME}.\n\n$easier$notes")
             .setPositiveButton("Download") { _, _ -> startUpdate(release) }
             .setNegativeButton("Not now", null)
             .show()
@@ -1863,7 +1893,9 @@ class MainActivity : ComponentActivity() {
         starButton.alpha = if (channel == null) 0.4f else 1f
 
         // Cover art for the song playing (set by PlaybackService), otherwise the station logo.
-        val art = controller?.mediaMetadata?.artworkUri?.toString()
+        val art = controller?.mediaMetadata
+            ?.takeIf { it.extras?.getString(SnapeOs.EXTRA_ART_KIND) != SnapeOs.ART_LOGO }
+            ?.artworkUri?.toString()
             ?.takeIf { nowPlaying != null && it != channel?.logo && prefs.getBoolean(PlaybackService.PREF_ALBUM_ART, true) }
         val logo = art ?: channel?.logo
         if (logo != shownLogo || logoView.drawable == null && logo != null) {

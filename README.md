@@ -1,3 +1,5 @@
+<img src="docs/brand/logo.svg" width="96" alt="">
+
 # MG4 Streams
 
 Internet radio, IPTV and USB video player for the MG4 head unit (SAIC, Android 9, 1778 × 720 screen). It plays your own M3U/M3U8 playlists and TV shows from a USB stick, keeps audio playing in the background, and shows **video only when the car is in P**.
@@ -24,7 +26,9 @@ Unofficial. Not affiliated with MG or SAIC. Use at your own risk.
 - **Arrange presets:** Settings > Arrange presets sets the order of favourites; the first six are the presets on the Simple driving screen.
 - **Skips dead stations:** a station that fails today on the current connection (with or without the relay) is greyed out and skipped by previous/next (screen and steering wheel). Tapping it still tries it. Playing it successfully clears it.
 - **Album art:** for songs ("Artist - Song" stream titles) the cover is looked up on Apple's iTunes Search and shown instead of the logo, and in the media notification. Only the song title is sent. Off switch in Settings.
-- **Remembers** the last station and resumes it on start (on by default; never TV). Night dim from 7 pm to 6 am.
+- **Autoplay when opened:** starts the last station whenever you open the app (Settings, on by default; never TV or USB). Night dim from 7 pm to 6 am.
+- **Song and artist:** read from the stream (ICY, ID3 tags in HLS, or the HLS playlist) for stations that send them.
+- **SnapeOS:** see [SnapeOS](#snapeos) below.
 
 ## Screenshots
 
@@ -46,6 +50,21 @@ The car's own modem reaches the internet through Germany, so Australian stations
 At car start, stations wait up to 20 seconds for the relay. If it isn't running or the exit node is offline, they connect directly. Network check shows whether the relay is in use and the country the internet sees. The relay fixes the location, not the speed: traffic still goes through the car modem (and Germany) to reach home.
 
 Building it needs Go and the NDK: `scripts/build-tailnet-aar.sh` makes `app/libs/mg4-tailnet.aar` (release.sh and CI do this). `cd tailnet && go run ./cmd/probe -exit <name>` checks the routing from a Mac.
+
+## SnapeOS
+
+SnapeOS, my home screen for the head unit, installs and updates this app from Settings > My apps, and shows it with its own icon. While a station plays, the media session gives SnapeOS:
+
+| Field | With a song | Without |
+|---|---|---|
+| Title | Song | Station (or the show's name, if sent) |
+| Artist | Artist | Group (or the station, under a show's name) |
+| Album | Station | - |
+| Picture | Cover | Station logo, or the app's logo if it has none |
+
+SnapeOS shows this on its media card and in the **Music** view of the driver's display, and passes play, pause and the steering wheel's previous/next back. Pictures that are logos carry `radiodash.art_kind = "logo"`, so they aren't cropped like a cover.
+
+The media card and driver's display follow the car's announced audio source. SnapeOS needs its MG4 Streams change to show this app instead of the radio.
 
 ## Safety
 
@@ -183,7 +202,8 @@ scripts/release.sh 0.5.2 --local --no-publish                 # only dist/MG4Str
 | `PlayLog.kt` | Playback log for Save report to USB |
 | `DeadStations.kt` | Stations that failed today on this connection, skipped by previous/next |
 | `UsbLibrary.kt`, `UsbPositions.kt` | USB sticks: folders, natural sort, episode names, `.nfo`, posters, subtitles; resume points and watched marks |
-| `AlbumArt.kt`, `ArtworkPlayer.kt` | iTunes cover lookup; adds the cover to the session's metadata without reloading the stream |
+| `AlbumArt.kt`, `ArtworkPlayer.kt` | iTunes cover lookup; puts the song and its cover in the session's metadata without reloading the stream |
+| `SongInfo.kt`, `SnapeOs.kt` | Reads artist and song from what the station sends; SnapeOS detection |
 
 `scripts/release.sh` (releases), `scripts/check_public_tree.py` (CI source check), `.github/workflows/` (checks and releases).
 

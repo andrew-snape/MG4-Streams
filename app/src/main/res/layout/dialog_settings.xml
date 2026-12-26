@@ -106,7 +106,7 @@
             android:id="@+id/autoResumeSwitch"
             android:layout_width="match_parent"
             android:layout_height="88dp"
-            android:text="Auto-resume last station on start (not TV)"
+            android:text="Autoplay when opened (last station, not TV or USB)"
             android:textSize="22sp" />
 
         <Switch
