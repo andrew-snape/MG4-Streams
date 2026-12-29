@@ -35,6 +35,12 @@ class CoverMatchTest {
             track("Adele", "Someone Like You", "21") to "2011-01-24"))
     }
 
+    @Test fun albumBeforeAnEpNamedWithoutADash() {
+        assertEquals("Music Box", pick("Mariah Carey", "Dreamlover",
+            track("Mariah Carey", "Dreamlover", "Dreamlover EP") to "1993-07-27",
+            track("Mariah Carey", "Dreamlover", "Music Box") to "1993-08-31"))
+    }
+
     @Test fun neverSomebodyElsesSong() {
         assertNull(pick("Foo Fighters", "Everlong",
             track("Twinkle Twinkle Little Rock Star", "Everlong", "Lullaby Versions of Foo Fighters") to "2009",

@@ -119,6 +119,11 @@ class PlaybackService : MediaSessionService() {
     private val artExecutor = Executors.newSingleThreadExecutor()
     /** The song or show the station last sent ([SongInfo.line]). Read on [artExecutor] too. */
     @Volatile private var artTitle: String? = null
+    /** Asks what ABC Classic is playing ([AbcClassic]), on its own thread so covers don't wait for it. */
+    private val abcExecutor = Executors.newSingleThreadExecutor()
+    private val abcRunnable = Runnable { askAbc() }
+    /** A check is queued or running, so state changes don't start another. */
+    private var abcActive = false
     /** Whether [PlayLog] already says where this station's song titles come from. */
     private var titleSourceLogged = false
 
@@ -144,6 +149,9 @@ class PlaybackService : MediaSessionService() {
             }
             updateGate()
         }
+
+        // Also after a call or a spoken direction, which change neither state nor playWhenReady.
+        override fun onIsPlayingChanged(isPlaying: Boolean) = followAbc()
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!playWhenReady) {
@@ -175,6 +183,8 @@ class PlaybackService : MediaSessionService() {
             sessionPlayer.setLine(null)
             onUsbItem(mediaItem)
             if (fileOf(mediaItem) == null) onStationChanged(reason)
+            handler.removeCallbacks(abcRunnable)
+            abcActive = false
             // A new station starts from scratch: hold background downloads until it settles.
             readySince = 0L
             updateGate()
@@ -309,6 +319,7 @@ class PlaybackService : MediaSessionService() {
         saveUsbPosition()
         handler.removeCallbacksAndMessages(null)
         artExecutor.shutdownNow()
+        abcExecutor.shutdownNow()
         usbExecutor.shutdown()
         NetGate.setStreamBusy(false)
         NetGate.bandwidthEstimate = { 0L }
@@ -516,14 +527,56 @@ class PlaybackService : MediaSessionService() {
         setSongLine(SongInfo.line(text, item.mediaMetadata.title?.toString()))
     }
 
-    private fun setSongLine(line: String?) {
+    /** [ownCover]: the station gives the covers itself, so Apple isn't asked. */
+    private fun setSongLine(line: String?, cover: String? = null, ownCover: Boolean = false) {
         val item = player.currentMediaItem ?: return
         if (line == artTitle) return
         // The old song's cover goes with it.
         artTitle = line
         sessionPlayer.setArtwork(null)
         sessionPlayer.setLine(line)
-        line?.let { lookUpArt(item.mediaId, it) }
+        if (!ownCover) line?.let { lookUpArt(item.mediaId, it) }
+        else if (cover != null && coversOn()) sessionPlayer.setArtwork(Uri.parse(cover))
+    }
+
+    private fun coversOn(): Boolean =
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ALBUM_ART, true)
+
+    /** ABC Classic playing: start asking what's on. Stops by itself when it isn't. */
+    private fun followAbc() {
+        if (abcActive || !abcPlaying()) return
+        abcActive = true
+        handler.post(abcRunnable)
+    }
+
+    private fun abcPlaying(): Boolean =
+        player.isPlaying && AbcClassic.isStation(player.currentMediaItem?.mediaMetadata?.title?.toString(), currentUrl())
+
+    private fun askAbc() {
+        val mediaId = player.currentMediaItem?.mediaId
+        if (!abcPlaying()) {
+            abcActive = false
+            return
+        }
+        runCatching {
+            abcExecutor.execute {
+                // Waits behind the station (see NetGate).
+                val playing = runCatching { NetGate.background("ABC Classic titles") { AbcClassic.now() } }.getOrNull()
+                handler.post {
+                    if (player.currentMediaItem?.mediaId != mediaId || !abcActive) return@post
+                    // No answer: what's showing stays until the next one.
+                    if (playing != null) {
+                        if (!titleSourceLogged) {
+                            titleSourceLogged = true
+                            PlayLog.add("Song titles: ABC feed")
+                        }
+                        setSongLine(playing.line, playing.cover, ownCover = true)
+                    }
+                    handler.removeCallbacks(abcRunnable)
+                    handler.postDelayed(abcRunnable, playing?.nextCheckMs ?: AbcClassic.MIN_CHECK_MS)
+                }
+            }
+        }
     }
 
     /** The song named in the HLS playlist, for the segment playing now. */
@@ -535,8 +588,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun lookUpArt(mediaId: String, title: String, triesLeft: Int = ART_RETRIES) {
-        val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ALBUM_ART, true)
-        if (!enabled || AlbumArt.searchTerm(title) == null) return
+        if (!coversOn() || AlbumArt.searchTerm(title) == null) return
         runCatching {
             artExecutor.execute {
                 // Waits behind the station (see NetGate); the song may have changed meanwhile.
@@ -558,6 +610,7 @@ class PlaybackService : MediaSessionService() {
      * stopped, playing a USB file, or after giving up.
      */
     private fun updateGate() {
+        followAbc()
         handler.removeCallbacks(settleRunnable)
         val item = player.currentMediaItem
         if (!player.playWhenReady || item == null || fileOf(item) != null) {
