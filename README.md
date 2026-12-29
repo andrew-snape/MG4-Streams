@@ -67,6 +67,8 @@ SnapeOS shows this on its media card and in the **Music** view of the driver's d
 
 The media card and driver's display follow the car's announced audio source. SnapeOS needs its MG4 Streams change to show this app instead of the radio.
 
+**Start with the car:** in SnapeOS, Settings > Media and radio > Source at startup > MG4 Streams. SnapeOS then asks the player for the last radio station at car start, without opening this app's screen. The car's radio plays until the internet is there. TV and USB videos are never started this way. Play a radio station once after installing this version, so there is one to start.
+
 ## Safety
 
 - Video plays only when the gear reads **P**. It fails closed: an unknown, unreadable or stale gear reading means no video. Audio is never blocked.
@@ -206,6 +208,7 @@ scripts/release.sh 0.5.2 --local --no-publish                 # only dist/MG4Str
 | `AbcClassic.kt` | What ABC Classic is playing, from the ABC's feed |
 | `CoverMatch.kt` | Picks the album a song most likely belongs to |
 | `AlbumArt.kt`, `ArtworkPlayer.kt` | iTunes cover lookup; puts the song and its cover in the session's metadata without reloading the stream |
+| `LastStation.kt`, `ChannelItems.kt` | The last radio station and its neighbours, kept by the player for a start with the car; stations to player items and back |
 | `SongInfo.kt`, `SnapeOs.kt` | Reads artist and song from what the station sends; SnapeOS detection |
 
 `scripts/release.sh` (releases), `scripts/check_public_tree.py` (CI source check), `.github/workflows/` (checks and releases).
