@@ -114,7 +114,7 @@ object Tailnet {
                 noteOnline(kind)
                 val since = onlineSince
                 val online = if (since == 0L) -1L else now() - since
-                if (!shouldWait(mode, kind, status, exitNodeName, online)) break
+                if (!shouldWait(mode, kind, status, exitNodeName, online, runningFor())) break
                 if (!told && now() - began >= TELL_AFTER_MS) {
                     told = true
                     onWaiting?.invoke(true)
@@ -131,11 +131,17 @@ object Tailnet {
     /** Told (on a loading thread) when a stream starts and stops waiting for the relay. */
     @Volatile var onWaiting: ((Boolean) -> Unit)? = null
 
-    /** [onlineMs]: how long the head unit has been online; negative while offline. */
-    internal fun shouldWait(mode: Mode, kind: NetKind, status: Status, exitNode: String, onlineMs: Long): Boolean =
+    /**
+     * [onlineMs]: how long the head unit has been online; negative while offline.
+     * [runningMs]: how long Tailscale has been running. If the exit node still isn't there after
+     * [EXIT_GRACE_MS], it probably isn't coming, so the station stops waiting for it.
+     */
+    internal fun shouldWait(
+        mode: Mode, kind: NetKind, status: Status, exitNode: String, onlineMs: Long, runningMs: Long = 0,
+    ): Boolean =
         kind != NetKind.NONE && appliesTo(mode, kind == NetKind.CAR) &&
             !status.usable && exitNode.isNotEmpty() && status.state !in CANT_START &&
-            onlineMs in 0 until START_WAIT_MS
+            onlineMs in 0 until START_WAIT_MS && !(status.running && runningMs >= EXIT_GRACE_MS)
 
     @Synchronized
     private fun noteOnline(kind: NetKind) {
@@ -147,6 +153,12 @@ object Tailnet {
     /** States that need the user, so waiting won't help. */
     private val CANT_START = setOf("NeedsLogin", "NeedsMachineAuth", "Error")
     internal const val START_WAIT_MS = 20_000L
+    internal const val EXIT_GRACE_MS = 5_000L
+
+    /** When Tailscale was first seen running (monotonic ms), or 0 while it isn't. */
+    @Volatile private var runningSince = 0L
+
+    private fun runningFor(): Long = runningSince.let { if (it == 0L) 0L else now() - it }
 
     /** Call from every entry point (activity, service). Starts the node if the relay is on. */
     @Synchronized
@@ -269,8 +281,6 @@ object Tailnet {
             throw t
         }
         node = n
-        // The exit node pref lives in Tailscale's own state too; reapply in case it was cleared.
-        exitNodeName.takeIf { it.isNotEmpty() }?.let { name -> runCatching { n.setExitNode(name) } }
         if (!polling) {
             polling = true
             startedAt = now()
@@ -314,6 +324,8 @@ object Tailnet {
             )
         }.getOrElse { Status(state = "Error", error = describe(it)) }
         val s = status
+        if (!s.running) runningSince = 0L else if (runningSince == 0L) runningSince = now()
+        applyExitNode(n, s)
         val step = "${s.state}, exit node ${if (s.exitNode.isEmpty()) "not known yet" else if (s.exitOnline) "online" else "offline"}"
         if (step != loggedStep) {
             loggedStep = step
@@ -321,6 +333,22 @@ object Tailnet {
         }
         if (inUse != before) PlayLog.add(if (inUse) "Relay now in use" else "Relay no longer in use (${status.state})")
     }
+
+    /**
+     * tsnet starts with fresh settings every time, so the exit node has to be chosen again on each
+     * start. That only works once the list of computers has arrived, so it's tried on every poll
+     * until it's active. On [thread] only.
+     */
+    private fun applyExitNode(n: Node, s: Status) {
+        val name = exitNodeName
+        if (!s.running || s.exitNode.isNotEmpty() || name.isEmpty()) return
+        val error = runCatching { n.setExitNode(name) }.exceptionOrNull() ?: return
+        if (!exitErrorLogged && runningFor() >= EXIT_GRACE_MS) {
+            exitErrorLogged = true
+            PlayLog.add("Relay: couldn't choose the exit node: ${describe(error)}")
+        }
+    }
+    private var exitErrorLogged = false
 
     /** The relay's last state in [PlayLog], so a report shows which step was slow. */
     private var loggedStep = ""
