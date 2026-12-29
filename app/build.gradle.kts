@@ -11,8 +11,8 @@ android {
         applicationId = "com.mg4.streams"
         minSdk = 28
         targetSdk = 28
-        versionCode = 20
-        versionName = "0.9.1"
+        versionCode = 21
+        versionName = "0.10.0"
         // The head unit is 64-bit ARM, so ship that alone.
         ndk { abiFilters += "arm64-v8a" }
         // GitHub "owner/repo" the in-app updater checks for releases. Change it in a fork.
