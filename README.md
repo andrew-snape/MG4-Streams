@@ -25,6 +25,7 @@ Unofficial. Not affiliated with MG or SAIC. Use at your own risk.
 - **Save report to USB:** one file with the Network check, data use and a playback log (stations, stalls, errors, reconnects). It includes the public internet address, and station and server names, but not full playlist addresses.
 - **Arrange presets:** Settings > Arrange presets sets the order of favourites; the first six are the presets on the Simple driving screen.
 - **Skips dead stations:** a station that fails today on the current connection (with or without the relay) is greyed out and skipped by previous/next (screen and steering wheel). Tapping it still tries it. Playing it successfully clears it.
+- **ABC Classic:** its stream has no titles, so while it plays the piece, composer and album cover come from the ABC's public now-playing feed. They can be up to a minute out.
 - **Album art:** for songs ("Artist - Song" stream titles) the cover is looked up on Apple's iTunes Search and shown instead of the logo, and in the media notification. It has to be the same artist and song, from the album that came out first rather than a soundtrack or hits collection; no match keeps the logo. Ad breaks go back to the logo. Only the artist and song title are sent. Off switch in Settings.
 - **Autoplay when opened:** starts the last station whenever you open the app (Settings, on by default; never TV or USB). Night dim from 7 pm to 6 am.
 - **Song and artist:** read from the stream (ICY, ID3 tags in HLS, or the HLS playlist) for stations that send them.
@@ -202,6 +203,7 @@ scripts/release.sh 0.5.2 --local --no-publish                 # only dist/MG4Str
 | `PlayLog.kt` | Playback log for Save report to USB |
 | `DeadStations.kt` | Stations that failed today on this connection, skipped by previous/next |
 | `UsbLibrary.kt`, `UsbPositions.kt` | USB sticks: folders, natural sort, episode names, `.nfo`, posters, subtitles; resume points and watched marks |
+| `AbcClassic.kt` | What ABC Classic is playing, from the ABC's feed |
 | `CoverMatch.kt` | Picks the album a song most likely belongs to |
 | `AlbumArt.kt`, `ArtworkPlayer.kt` | iTunes cover lookup; puts the song and its cover in the session's metadata without reloading the stream |
 | `SongInfo.kt`, `SnapeOs.kt` | Reads artist and song from what the station sends; SnapeOS detection |

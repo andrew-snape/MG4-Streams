@@ -115,7 +115,7 @@ object CoverMatch {
             "retrospective|box ?set|album edition|complete|soundtrack|motion picture|playlist|decades?)\\b", I,
     )
     private val REISSUE = Regex("\\b(edition|deluxe|expanded|anniversary|remaster(ed)?|bonus|reissue)\\b", I)
-    private val SINGLE = Regex("\\s-\\s(single|ep)$", I)
+    private val SINGLE = Regex("(\\s-\\ssingle|\\sep)$|\\b(maxi[- ]single|remixes)\\b", I) // "X - Single", "X - EP", "X EP"
     private val IMITATION = Regex(
         "\\b(karaoke|tribute|lullaby|lullabies|made famous|made popular|originally performed|in the style of|cover version)\\b", I,
     )
