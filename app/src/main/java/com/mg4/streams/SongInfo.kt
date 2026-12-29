@@ -19,6 +19,11 @@ object SongInfo {
     /** iHeart stations: `Artist - text="Song" song_spot="M" MediaBaseId="123"`. */
     private val IHEART = Regex("^(.*?)\\s*-\\s*text=\"([^\"]*)\"")
 
+    private val MARKER = Regex(
+        "^(asset (start|stop)\\b|advertisement$|\\(link\\)|vt rec\\b|(sfx|toh)-)|\\d{4}-\\d\\d-\\d\\d[T ]\\d\\d:\\d\\d",
+        RegexOption.IGNORE_CASE,
+    )
+
     /** "Artist - Song", or null when [text] doesn't look like a song (a slogan, a show, an ad). */
     fun parse(text: String): Song? {
         val t = text.trim()
@@ -33,10 +38,14 @@ object SongInfo {
      */
     fun line(text: String?, station: String?): String? {
         val t = text?.trim().orEmpty()
+        if (isMarker(t)) return null
         if (t.none { it.isLetterOrDigit() } || t.equals(station?.trim(), ignoreCase = true)) return null
         parse(t)?.let { return it.line }
         return if (t.contains("text=\"")) null else t
     }
+
+    /** The station's own labels, not songs: "Asset Stop 00:00 2026-12-29T00:38:22Z", "(Link) - NEWS", "SFX-WOOSH". */
+    private fun isMarker(text: String): Boolean = MARKER.containsMatchIn(text)
 
     /** Title and artist sent separately (ID3 tags in HLS). */
     fun join(title: String?, artist: String?): String? {

@@ -17,7 +17,7 @@
         android:usesCleartextTraffic="true"
         android:icon="@drawable/ic_app"
         android:label="MG4 Streams"
-        android:theme="@android:style/Theme.Material.NoActionBar">
+        android:theme="@style/AppTheme">
 
         <activity
             android:name=".MainActivity"

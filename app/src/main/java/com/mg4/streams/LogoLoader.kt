@@ -54,9 +54,9 @@ class LogoLoader(
         // tiles don't blink.
         if (url != null && view.tag == url && view.drawable != null) return
         view.tag = url
-        view.setImageDrawable(null)
+        show(view, null)
         if (url == null) return
-        memory.get(url)?.let { view.setImageBitmap(it); return }
+        memory.get(url)?.let { show(view, it); return }
         if (url.startsWith("frame://") && holdFrames()) return
         failedAt[url]?.let { at ->
             if (SystemClock.elapsedRealtime() - at < FAIL_RETRY_MS) return
@@ -85,6 +85,12 @@ class LogoLoader(
         }
     }
 
+    /** The dark plate behind logos in the light look (many are white on clear) shows only with a logo. */
+    private fun show(view: ImageView, bitmap: Bitmap?) {
+        view.setImageBitmap(bitmap)
+        view.background?.alpha = if (bitmap == null) 0 else 255
+    }
+
     private fun finish(url: String, bitmap: Bitmap?) {
         ui.post {
             val waiting = inFlight.remove(url).orEmpty()
@@ -92,7 +98,7 @@ class LogoLoader(
                 failedAt[url] = SystemClock.elapsedRealtime()
             } else {
                 memory.put(url, bitmap)
-                waiting.forEach { if (it.tag == url) it.setImageBitmap(bitmap) }
+                waiting.forEach { if (it.tag == url) show(it, bitmap) }
             }
         }
     }

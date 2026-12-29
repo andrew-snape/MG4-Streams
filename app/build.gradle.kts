@@ -11,8 +11,8 @@ android {
         applicationId = "com.mg4.streams"
         minSdk = 28
         targetSdk = 28
-        versionCode = 18
-        versionName = "0.8.0"
+        versionCode = 19
+        versionName = "0.9.0"
         // The head unit is 64-bit ARM, so ship that alone.
         ndk { abiFilters += "arm64-v8a" }
         // GitHub "owner/repo" the in-app updater checks for releases. Change it in a fork.
@@ -69,4 +69,5 @@ dependencies {
     implementation(files("libs/mg4-tailnet.aar"))
     implementation("com.google.guava:guava:33.2.1-android")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android's own is a stub in unit tests
 }

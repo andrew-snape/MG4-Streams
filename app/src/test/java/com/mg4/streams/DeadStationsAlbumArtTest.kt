@@ -38,10 +38,12 @@ class DeadStationsAlbumArtTest {
         assertNull(AlbumArt.searchTerm(" - Song"))
     }
 
-    @Test fun artworkFrom() {
-        val json = """{"resultCount":1,"results":[{"artistName":"X","artworkUrl100":"https:\/\/is1-ssl.mzstatic.com\/image\/thumb\/Music\/ab\/100x100bb.jpg"}]}"""
-        assertEquals("https://is1-ssl.mzstatic.com/image/thumb/Music/ab/600x600bb.jpg", AlbumArt.artworkFrom(json))
-        assertNull(AlbumArt.artworkFrom("""{"resultCount":0,"results":[]}"""))
-        assertNull(AlbumArt.artworkFrom("""{"artworkUrl100":"http://x/100x100bb.jpg"}"""))
+    @Test fun readsApplesAnswers() {
+        val json = """{"resultCount":2,"results":[{"artistName":"X","trackName":"Y","collectionName":"Z","collectionId":7,"artworkUrl100":"https:\/\/is1-ssl.mzstatic.com\/ab\/100x100bb.jpg"},{"artworkUrl100":"http://x/100x100bb.jpg"}]}"""
+        val track = AlbumArt.tracksFrom(json).single()
+        assertEquals(CoverTrack("X", "Y", "Z", null, 7, "https://is1-ssl.mzstatic.com/ab/100x100bb.jpg"), track)
+        assertEquals("https://is1-ssl.mzstatic.com/ab/600x600bb.jpg", AlbumArt.coverUrl(track.artwork))
+        assertEquals(emptyList<CoverTrack>(), AlbumArt.tracksFrom("""{"resultCount":0,"results":[]}"""))
+        assertEquals(mapOf(7L to "1990-09-21"), AlbumArt.albumDatesFrom("""{"results":[{"collectionId":7,"releaseDate":"1990-09-21"},{"collectionId":8}]}"""))
     }
 }

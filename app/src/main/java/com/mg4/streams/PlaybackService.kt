@@ -184,16 +184,19 @@ class PlaybackService : MediaSessionService() {
         override fun onMetadata(metadata: Metadata) {
             var id3Title: String? = null
             var id3Artist: String? = null
+            var adBreak = false
             for (i in 0 until metadata.length()) {
                 when (val entry = metadata.get(i)) {
                     is IcyInfo -> entry.title?.let { onStreamTitle(it, "ICY") }
                     is TextInformationFrame -> when (entry.id) {
                         "TIT2", "TT2" -> id3Title = entry.values.firstOrNull()
                         "TPE1", "TP1" -> id3Artist = entry.values.firstOrNull()
+                        "TXXX" -> if (entry.description == "cue_type") adBreak = entry.values.firstOrNull() == "ad"
                     }
                 }
             }
-            SongInfo.join(id3Title, id3Artist)?.let { onStreamTitle(it, "ID3") }
+            // In an ad break the last song is over: back to the station's name and logo.
+            if (adBreak) setSongLine(null) else SongInfo.join(id3Title, id3Artist)?.let { onStreamTitle(it, "ID3") }
         }
 
         /** A live HLS playlist was read again. */
@@ -247,6 +250,7 @@ class PlaybackService : MediaSessionService() {
         PlayLog.install(this)
         PlayLog.add("Player started, version ${BuildConfig.VERSION_NAME}")
         Tailnet.install(this) // before the player makes its first request
+        Tailnet.onWaiting = { waiting -> handler.post { onRelayWait(waiting) } }
         // Media/music audio attributes with audio focus handling: starting a station asks the
         // system for audio focus, so other media (FM, Bluetooth, other apps) pauses or stops.
         // If another app takes focus, this player pauses; it resumes after a short interruption.
@@ -301,6 +305,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     override fun onDestroy() {
+        Tailnet.onWaiting = null
         saveUsbPosition()
         handler.removeCallbacksAndMessages(null)
         artExecutor.shutdownNow()
@@ -508,7 +513,11 @@ class PlaybackService : MediaSessionService() {
             titleSourceLogged = true
             PlayLog.add("Song titles: $source") // never the titles themselves
         }
-        val line = SongInfo.line(text, item.mediaMetadata.title?.toString())
+        setSongLine(SongInfo.line(text, item.mediaMetadata.title?.toString()))
+    }
+
+    private fun setSongLine(line: String?) {
+        val item = player.currentMediaItem ?: return
         if (line == artTitle) return
         // The old song's cover goes with it.
         artTitle = line
@@ -525,16 +534,19 @@ class PlaybackService : MediaSessionService() {
         SongInfo.fromSegment(segment.title)?.let { onStreamTitle(it, "HLS playlist") }
     }
 
-    private fun lookUpArt(mediaId: String, title: String) {
+    private fun lookUpArt(mediaId: String, title: String, triesLeft: Int = ART_RETRIES) {
         val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_ALBUM_ART, true)
         if (!enabled || AlbumArt.searchTerm(title) == null) return
         runCatching {
             artExecutor.execute {
                 // Waits behind the station (see NetGate); the song may have changed meanwhile.
                 if (artTitle != title) return@execute
-                val art = AlbumArt.lookup(title)
-                handler.post {
-                    if (artTitle == title && player.currentMediaItem?.mediaId == mediaId) sessionPlayer.setArtwork(art)
+                val result = runCatching { AlbumArt.lookup(title) }
+                fun stillPlaying() = artTitle == title && player.currentMediaItem?.mediaId == mediaId
+                handler.post { if (stillPlaying()) sessionPlayer.setArtwork(result.getOrNull()) }
+                // Apple didn't answer: try again while the song lasts.
+                if (result.isFailure && triesLeft > 0) {
+                    handler.postDelayed({ if (stillPlaying()) lookUpArt(mediaId, title, triesLeft - 1) }, ART_RETRY_MS)
                 }
             }
         }
@@ -632,6 +644,16 @@ class PlaybackService : MediaSessionService() {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    /** The station is waiting for the relay to start: say so instead of showing nothing. */
+    private fun onRelayWait(waiting: Boolean) {
+        val shown = session?.sessionExtras?.getString(EXTRA_STATUS)
+        if (waiting) {
+            if (shown == null && player.playWhenReady) setStatus(RELAY_STATUS)
+        } else if (shown == RELAY_STATUS) {
+            setStatus(null)
+        }
+    }
+
     private fun setStatus(text: String?) {
         val current = session?.sessionExtras?.getString(EXTRA_STATUS)
         if (current == text) return
@@ -684,6 +706,9 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val EXTRA_STATUS = "mg4.status"
+        private const val ART_RETRIES = 4
+        private const val ART_RETRY_MS = 20_000L
+        const val RELAY_STATUS = "Waiting for your home relay…"
         /** The screen's prefs file and the album-art setting (default on). */
         const val PREFS = "mg4_streams"
         const val PREF_ALBUM_ART = "albumArt"

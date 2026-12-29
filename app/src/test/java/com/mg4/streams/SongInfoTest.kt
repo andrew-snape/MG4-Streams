@@ -25,6 +25,17 @@ class SongInfoTest {
         assertNull(SongInfo.line(" - text=\"\" song_spot=\"T\"", "Example FM"))
     }
 
+    @Test fun adMarkersAreNotSongs() {
+        val marker = "Asset Stop 00:00 2026-12-29T00:38:22.381Z "
+        assertNull(SongInfo.line("$marker - $marker", "Example FM"))
+        assertNull(SongInfo.line(SongInfo.fromSegment("title=\"$marker\",artist=\"$marker\""), "Example FM"))
+        assertNull(SongInfo.line("Advertisement", "Example FM"))
+        assertNull(SongInfo.line("(Link) - NATIONAL NEWS SAT/SUN 12PM", "Example FM"))
+        assertNull(SongInfo.line("SFX-WOOSH-OUTGOING-1.5 SECS", "Example FM"))
+        assertNull(SongInfo.line("VT REC in MEL for [NET] - NET1: 2026-12-26 15:59 by Sam on Client", "Example FM"))
+        assertEquals("Bad Company - Bad Company", SongInfo.line("Bad Company - Bad Company", "Example FM"))
+    }
+
     @Test fun joinId3() {
         assertEquals("Ruel - Painkiller", SongInfo.join("Painkiller", "Ruel"))
         assertEquals("Painkiller", SongInfo.join("Painkiller", " "))
