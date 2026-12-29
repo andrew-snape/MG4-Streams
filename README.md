@@ -48,7 +48,7 @@ The car's own modem reaches the internet through Germany, so Australian stations
 3. Choose the **Exit node**, and set **Use relay** to *On car internet only* or *Always* (it starts Off; signing in turns on *On car internet only*).
 4. In the admin console, turn off **key expiry** for the `mg4-streams` machine, or it stops working after 180 days.
 
-At car start, stations wait up to 20 seconds for the relay. If it isn't running or the exit node is offline, they connect directly. Network check shows whether the relay is in use and the country the internet sees. The relay fixes the location, not the speed: traffic still goes through the car modem (and Germany) to reach home.
+At car start, stations wait up to 20 seconds for the relay, but only 5 once it's signed in and the exit node is missing. Then they connect directly. Network check shows whether the relay is in use and the country the internet sees. The relay fixes the location, not the speed: traffic still goes through the car modem (and Germany) to reach home.
 
 Building it needs Go and the NDK: `scripts/build-tailnet-aar.sh` makes `app/libs/mg4-tailnet.aar` (release.sh and CI do this). `cd tailnet && go run ./cmd/probe -exit <name>` checks the routing from a Mac.
 

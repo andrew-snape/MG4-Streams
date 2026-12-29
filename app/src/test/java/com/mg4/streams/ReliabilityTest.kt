@@ -28,7 +28,8 @@ class ReliabilityTest {
         status: Tailnet.Status = Tailnet.Status(state = "Starting"),
         exit: String = "home",
         online: Long = 1_000,
-    ) = Tailnet.shouldWait(mode, kind, status, exit, online)
+        running: Long = 0,
+    ) = Tailnet.shouldWait(mode, kind, status, exit, online, running)
 
     @Test fun waitsOnlyWhileTheRelayCanStillStart() {
         assertTrue(wait())
@@ -42,6 +43,14 @@ class ReliabilityTest {
         assertFalse(wait(kind = NetKind.NONE))
         assertFalse(wait(online = -1))
         assertFalse(wait(online = Tailnet.START_WAIT_MS))
+    }
+
+    @Test fun stopsWaitingWhenTheExitNodeNeverAppears() {
+        val noExit = Tailnet.Status(state = "Running", proxyPort = 1)
+        assertTrue(wait(status = noExit, running = Tailnet.EXIT_GRACE_MS - 1))
+        assertFalse(wait(status = noExit, running = Tailnet.EXIT_GRACE_MS))
+        // Still signing in: the full wait applies.
+        assertTrue(wait(running = 0, online = Tailnet.EXIT_GRACE_MS * 2))
     }
 
     @Test fun looksOftenOnlyWhileTheRelayStarts() {
