@@ -38,6 +38,13 @@
             <intent-filter>
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
+            <!-- SnapeOS at car start: play the last radio station without the screen. It looks for
+                 this action to tell whether this version can. Not exported: only the system's own
+                 apps, as SnapeOS is, reach it. -->
+            <intent-filter>
+                <action android:name="com.mg4.streams.action.PLAY_LAST" />
+                <action android:name="com.mg4.streams.action.CANCEL_START" />
+            </intent-filter>
         </service>
 
     </application>

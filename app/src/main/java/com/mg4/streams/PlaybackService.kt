@@ -1,5 +1,8 @@
 package com.mg4.streams
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -35,6 +38,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsManifest
 import androidx.media3.extractor.metadata.icy.IcyInfo
 import androidx.media3.extractor.metadata.id3.TextInformationFrame
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import java.net.SocketTimeoutException
@@ -92,6 +96,19 @@ class PlaybackService : MediaSessionService() {
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = onNetworkMaybeUp()
     }
 
+    // ---- Started by SnapeOS at car start ----
+    /** The last station waits for the internet before anything is opened, so the car's radio keeps playing. */
+    private var startPending = false
+    /** The network came up: [startRunnable] is on its way. */
+    private var startQueued = false
+    /** Started for SnapeOS and not heard yet: [ACTION_CANCEL_START] may still stop it. */
+    private var startUnheard = false
+    private val startRunnable = Runnable { playLast() }
+    private val startTimeout = Runnable {
+        PlayLog.add("Car start: no internet, given up")
+        endStart()
+    }
+
     // ---- Skipping dead stations ----
     /** Index of the item before the last transition, to tell next from previous. */
     private var lastIndex = -1
@@ -136,6 +153,7 @@ class PlaybackService : MediaSessionService() {
             when (state) {
                 Player.STATE_ENDED -> usbKey?.let { UsbPositions.markWatched(this@PlaybackService, it, usbDurationMs) }
                 Player.STATE_READY -> {
+                    startUnheard = false
                     saveUsbPosition()
                     resetRetries(clearStatus = true)
                     autoSkips = 0
@@ -174,6 +192,10 @@ class PlaybackService : MediaSessionService() {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             PlayLog.add("Selected: ${stationName()}")
+            // A station picked on the screen meanwhile: that one, not the one that was waiting
+            if (mediaItem != null) dropPending()
+            startUnheard = false // set again just after by [playLast], when it is its own
+            keepLastStation()
             resetRetries(clearStatus = true)
             handler.removeCallbacks(dropRunnable)
             droppedThisItem = false
@@ -310,6 +332,117 @@ class PlaybackService : MediaSessionService() {
         connectivity = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         runCatching { connectivity.registerDefaultNetworkCallback(networkCallback, handler) }
         handler.post(dataRunnable)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_PLAY_LAST -> startLast()
+            ACTION_CANCEL_START -> cancelStart()
+            else -> return super.onStartCommand(intent, flags, startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    /**
+     * SnapeOS at car start: the last radio station, without the screen. In the foreground at once
+     * (Android stops the app otherwise), and nothing opened until there is a connection: asking for
+     * the sound silences the car's radio.
+     */
+    private fun startLast() {
+        // Media3 shows its own notification only for a session it has been given; no screen has asked for it here
+        session?.let { if (!isSessionAdded(it)) addSession(it) }
+        startForeground(DefaultMediaNotificationProvider.DEFAULT_NOTIFICATION_ID, startNotification())
+        if (player.playWhenReady && player.playbackState != Player.STATE_IDLE) {
+            session?.let { onUpdateNotification(it, true) }
+            return
+        }
+        if (isNetworkUp()) {
+            playLast()
+            return
+        }
+        PlayLog.add("Car start: waiting for internet")
+        startPending = true
+        handler.removeCallbacks(startTimeout)
+        handler.postDelayed(startTimeout, MAX_NETWORK_WAIT_MS)
+    }
+
+    private fun playLast() {
+        dropPending()
+        val loaded = player.currentMediaItem?.let(ChannelItems::channel)?.takeIf(LastStation::isRadio)
+        if (loaded == null) {
+            val last = LastStation.decode(getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(LastStation.PREF, null))
+            if (last == null) {
+                PlayLog.add("Car start: no radio station played yet")
+                endStart()
+                return
+            }
+            player.repeatMode = Player.REPEAT_MODE_ALL
+            player.setMediaItems(last.stations.map(ChannelItems::item), last.index, C.TIME_UNSET)
+        } else {
+            player.seekToDefaultPosition()
+        }
+        PlayLog.add("Car start: ${stationName()}")
+        startUnheard = true
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    private fun dropPending() {
+        startPending = false
+        startQueued = false
+        handler.removeCallbacks(startRunnable)
+        handler.removeCallbacks(startTimeout)
+    }
+
+    /** Something else plays in the car, or the station never came: not started later over it. */
+    private fun cancelStart() {
+        if (startPending) {
+            endStart()
+        } else if (startUnheard) {
+            PlayLog.add("Car start: stopped by SnapeOS")
+            startUnheard = false
+            player.playWhenReady = false
+            player.stop()
+            endStart()
+        } else if (player.mediaItemCount == 0) {
+            stopSelf() // only woken by this request
+        }
+    }
+
+    /** Out of the foreground; the service ends unless the screen is using it. */
+    private fun endStart() {
+        dropPending()
+        startUnheard = false
+        @Suppress("DEPRECATION")
+        stopForeground(true)
+        stopSelf()
+    }
+
+    /** Shown while waiting; Media3's own, with the same number, takes its place once a station plays. */
+    private fun startNotification(): Notification {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(START_CHANNEL, "Starting with the car", NotificationManager.IMPORTANCE_LOW),
+        )
+        return Notification.Builder(this, START_CHANNEL)
+            .setSmallIcon(R.drawable.ic_play)
+            .setContentTitle("MG4 Streams")
+            .setContentText("Starting the last station…")
+            .setOngoing(true)
+            .build()
+    }
+
+    /** The radio station selected and its neighbours, kept for the next car start. */
+    private fun keepLastStation() {
+        val at = player.currentMediaItemIndex
+        val from = maxOf(0, at - LastStation.AROUND)
+        val to = minOf(player.mediaItemCount - 1, at + LastStation.AROUND)
+        if (at !in from..to) return
+        val near = (from..to).map { ChannelItems.channel(player.getMediaItemAt(it)) }
+        val channel = near[at - from] ?: return
+        val list = near.filterNotNull()
+        val last = LastStation.of(list, near.take(at - from).count { it != null }) ?: return
+        if (last.stations[last.index] != channel) return
+        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(LastStation.PREF, last.encode()).apply()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
@@ -651,6 +784,11 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun onNetworkMaybeUp() {
+        if (startPending && !startQueued && isNetworkUp()) {
+            startQueued = true // still pending, so it can be cancelled meanwhile
+            // Give DNS a moment, as below
+            handler.postDelayed(startRunnable, 1_500)
+        }
         // onCapabilitiesChanged fires on every signal change: queue one retry, don't keep
         // pushing it back.
         if (waitingForNetwork && !networkRetryQueued && isNetworkUp()) {
@@ -759,6 +897,10 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val EXTRA_STATUS = "mg4.status"
+        /** SnapeOS's requests (see [startLast]). The service isn't exported: only the system's apps, as SnapeOS is, can send them. */
+        const val ACTION_PLAY_LAST = "com.mg4.streams.action.PLAY_LAST"
+        const val ACTION_CANCEL_START = "com.mg4.streams.action.CANCEL_START"
+        private const val START_CHANNEL = "car_start"
         private const val ART_RETRIES = 4
         private const val ART_RETRY_MS = 20_000L
         const val RELAY_STATUS = "Waiting for your home relay…"

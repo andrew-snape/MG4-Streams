@@ -1677,26 +1677,7 @@ class MainActivity : ComponentActivity() {
 
     // ---- Playback ----------------------------------------------------------------------------
 
-    private fun mediaItemFor(channel: Channel): MediaItem {
-        // Headers and the guide id travel to PlaybackService in the metadata extras.
-        val extras = Bundle().apply {
-            channel.userAgent?.let { putString(StreamMediaSourceFactory.EXTRA_USER_AGENT, it) }
-            channel.referrer?.let { putString(StreamMediaSourceFactory.EXTRA_REFERRER, it) }
-            channel.tvgId?.let { putString(StreamMediaSourceFactory.EXTRA_TVG_ID, it) }
-        }
-        return MediaItem.Builder()
-            .setMediaId(channel.url)
-            .setUri(channel.url)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(channel.name)
-                    .setArtist(channel.group)
-                    .setArtworkUri(channel.logo?.let(Uri::parse))
-                    .setExtras(extras)
-                    .build(),
-            )
-            .build()
-    }
+    private fun mediaItemFor(channel: Channel): MediaItem = ChannelItems.item(channel)
 
     /** The shown list is the playlist, so previous/next step through what is on screen. */
     private fun playChannel(channel: Channel, list: List<Channel>? = null) {
