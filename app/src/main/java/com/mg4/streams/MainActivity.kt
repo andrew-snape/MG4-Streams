@@ -210,6 +210,7 @@ class MainActivity : ComponentActivity() {
         override fun run() {
             if (!guide.isEmpty) updateStatus()
             updateDim()
+            followLook()
             handler.postDelayed(this, 60_000L)
         }
     }
@@ -343,9 +344,49 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase)
+        SnapeLook.attach(this, newBase)
+    }
+
+    /** SnapeOS switched between its light and dark look. */
+    private val lookObserver = object : android.database.ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) = followLook()
+    }
+
+    /** Set when this screen was rebuilt only to change its look: nothing may start playing. */
+    private var rebuiltForLook = false
+
+    /**
+     * Rebuilds the screen if SnapeOS's look has changed. Not over a window, full-screen video or
+     * running work (its result would be lost): tried again when that ends and once a minute.
+     */
+    private fun followLook() {
+        if (isFinishing || isDestroyed || SnapeLook.isLight(this) == SnapeLook.shownLight(this)) return
+        if (!hasWindowFocus() || fullscreen || netCheckRunning || updateRunning || reportRunning) return
+        recreate()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (!isChangingConfigurations) return
+        outState.putBoolean(STATE_REBUILT, true)
+        outState.putBoolean(STATE_STOPPED, stopped)
+        outState.putString(STATE_GROUP, groupFilter)
+        outState.putString(STATE_USB_DIR, usbDir?.path)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        savedInstanceState?.takeIf { it.getBoolean(STATE_REBUILT) }?.let {
+            rebuiltForLook = true
+            stopped = it.getBoolean(STATE_STOPPED)
+            groupFilter = it.getString(STATE_GROUP)
+            usbDir = it.getString(STATE_USB_DIR)?.let(::File)
+        }
         setContentView(R.layout.activity_main)
+        findViewById<View>(R.id.root).background = GlowBackground(this)
+        contentResolver.registerContentObserver(SnapeLook.uri, false, lookObserver)
         hideSystemBars()
         @Suppress("DEPRECATION")
         window.decorView.setOnSystemUiVisibilityChangeListener { hideSystemBars() }
@@ -384,7 +425,9 @@ class MainActivity : ComponentActivity() {
         playerView = findViewById(R.id.playerView)
         fullPlayerView = findViewById(R.id.fullPlayerView)
         mediaFrame = findViewById(R.id.mediaFrame)
+        mediaFrame.clipToOutline = true
         logoView = findViewById(R.id.logoView)
+        logoView.background?.alpha = 0 // until there is a logo (see LogoLoader)
         stationGroup = findViewById(R.id.stationGroup)
         stationName = findViewById(R.id.stationName)
         nowText = findViewById(R.id.nowText)
@@ -546,7 +589,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
+        if (hasFocus) {
+            hideSystemBars()
+            followLook()
+        }
     }
 
     override fun onResume() {
@@ -571,6 +617,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        contentResolver.unregisterContentObserver(lookObserver)
         runCatching { connectivity.unregisterNetworkCallback(netCallback) }
         DeadStations.prefs(this).unregisterOnSharedPreferenceChangeListener(deadListener)
         runCatching { unregisterReceiver(mountReceiver) }
@@ -667,7 +714,7 @@ class MainActivity : ComponentActivity() {
         currentChannelName = channel.name
         currentTvgId = channel.tvgId
         // Autoplay is on by default, but never for TV (a car start shouldn't start TV audio).
-        val resume = prefs.getBoolean(PREF_AUTO_RESUME, true) && StationLists.tabOf(channel) != Tab.TV
+        val resume = prefs.getBoolean(PREF_AUTO_RESUME, true) && StationLists.tabOf(channel) != Tab.TV && !rebuiltForLook
         if (resume) playChannel(channel, presetsOrNull(channel)) else updateStatus()
     }
 
@@ -764,8 +811,8 @@ class MainActivity : ComponentActivity() {
         favsToggle.isSelected = filter == Filter.FAVOURITES
         recentToggle.isSelected = filter == Filter.RECENT
         allToggle.isSelected = filter == Filter.ALL
-        gridTitle.text = if (filter == Filter.RECENT) "RECENT · ALL TABS"
-        else "${tab.label.uppercase()} · ${filter.label}" + (groupFilter?.let { " · ${it.uppercase()}" } ?: "")
+        gridTitle.text = if (filter == Filter.RECENT) "Recent · All tabs"
+        else "${tab.label} · ${filter.label}" + (groupFilter?.let { " · $it" } ?: "")
         updateGroupChips(groups)
         val empty = when {
             shown.isNotEmpty() -> null
@@ -793,7 +840,7 @@ class MainActivity : ComponentActivity() {
             val chip = TextView(this).apply {
                 text = group ?: "All groups"
                 textSize = 20f
-                setTextColor(getColor(R.color.text))
+                setTextColor(getColorStateList(R.color.tab_text))
                 gravity = android.view.Gravity.CENTER
                 setPadding(28, 0, 28, 0)
                 setBackgroundResource(R.drawable.bg_tab)
@@ -825,7 +872,7 @@ class MainActivity : ComponentActivity() {
             presets.forEach { channel ->
                 val tile = inflater.inflate(R.layout.item_preset, presetRow, false)
                 tile.findViewById<TextView>(R.id.presetName).text = channel.name
-                logoLoader.load(channel.logo, tile.findViewById(R.id.presetLogo))
+                logoLoader.load(channel.logo, tile.findViewById<ImageView>(R.id.presetLogo).apply { clipToOutline = true })
                 tile.setOnClickListener { playChannel(channel, presets) }
                 tile.tag = channel.url
                 presetRow.addView(tile)
@@ -1429,7 +1476,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Settings > Save report to USB: the network check, data use and the playback log in one file. */
+    private var reportRunning = false
+
     private fun writeReport(uri: Uri) {
+        reportRunning = true
         message = "Saving the report (can take a minute)..."
         updateStatus()
         val channel = currentChannel?.takeIf { it.source != Tab.USB }
@@ -1447,6 +1497,7 @@ class MainActivity : ComponentActivity() {
                 out.use { it.write(text.toByteArray()) }
             }
             runOnUiThread {
+                reportRunning = false
                 if (isDestroyed) return@runOnUiThread
                 message = result.exceptionOrNull()?.let { "Report not saved: ${it.message}" }
                 updateStatus()
@@ -1841,9 +1892,9 @@ class MainActivity : ComponentActivity() {
     // ---- Screen text -------------------------------------------------------------------------
 
     private fun groupLabel(channel: Channel): String = when (StationLists.tabOf(channel)) {
-        Tab.MY_LIST -> "MY LIST" + (channel.group?.let { " · $it" } ?: "")
+        Tab.MY_LIST -> "My list" + (channel.group?.let { " · $it" } ?: "")
         Tab.TV -> "TV" + (channel.group?.let { " · $it" } ?: "")
-        Tab.RADIO -> "RADIO" + (channel.group?.let { " · $it" } ?: "")
+        Tab.RADIO -> "Radio" + (channel.group?.let { " · $it" } ?: "")
         Tab.USB -> "USB" + (channel.group?.let { " · $it" } ?: "")
     }
 
@@ -1905,6 +1956,9 @@ class MainActivity : ComponentActivity() {
                 logo != null && (logo.startsWith("file://") || logo.startsWith("frame://")) -> usbLoader
                 else -> logoLoader
             }
+            // A cover fills its frame, as on SnapeOS; a logo has room around it.
+            val space = if (art != null) 0 else LOGO_SPACE_PX
+            logoView.setPadding(space, space, space, space)
             loader.load(logo, logoView)
         }
         updateVideoUi()
@@ -1950,6 +2004,7 @@ class MainActivity : ComponentActivity() {
         val status = serviceStatus
         val reconnecting = status != null && (status.startsWith("Reconnecting") || status.startsWith("Waiting"))
         connChip.text = when {
+            status == PlaybackService.RELAY_STATUS -> "Connecting…"
             reconnecting -> "Reconnecting…"
             else -> netKind.label
         }
@@ -1964,11 +2019,11 @@ class MainActivity : ComponentActivity() {
         )
     }
 
-    /** Night dim: a dark overlay from 7 pm to 6 am (setting, on by default). */
+    /** Night dim: a dark overlay on the dark look from 7 pm to 6 am (setting, on by default). */
     private fun updateDim() {
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val night = hour >= NIGHT_START_HOUR || hour < NIGHT_END_HOUR
-        val dim = night && prefs.getBoolean(PREF_NIGHT_DIM, true)
+        val dim = night && !SnapeLook.shownLight(this) && prefs.getBoolean(PREF_NIGHT_DIM, true)
         dimOverlay.visibility = if (dim) View.VISIBLE else View.GONE
     }
 
@@ -2213,6 +2268,7 @@ class MainActivity : ComponentActivity() {
             if (row.kind == ROW_BACK) {
                 tile.logo.tag = null
                 tile.logo.setImageResource(R.drawable.ic_prev)
+                tile.logo.background?.alpha = 0
             } else {
                 usbLoader.load(row.entry?.image, tile.logo)
             }
@@ -2264,7 +2320,7 @@ class MainActivity : ComponentActivity() {
     private class TileViews(view: View) {
         val name: TextView = view.findViewById(R.id.tileName)
         val star: View = view.findViewById(R.id.tileStar)
-        val logo: ImageView = view.findViewById(R.id.tileLogo)
+        val logo: ImageView = view.findViewById<ImageView>(R.id.tileLogo).apply { clipToOutline = true }
         val progress: ProgressBar = view.findViewById(R.id.tileProgress)
         var playing: Boolean? = null
         var compact: Boolean? = null
@@ -2291,10 +2347,15 @@ class MainActivity : ComponentActivity() {
         const val NIGHT_START_HOUR = 19
         const val NIGHT_END_HOUR = 6
         const val PARKED_CONTROL_PX = 88
+        const val LOGO_SPACE_PX = 20
         const val SWIPE_MIN_PX = 120f
         const val DEAD_ALPHA = 0.35f
         const val PREF_USB_SUBTITLES = "usbSubtitles"
         const val EXTRA_IMAGE = "mg4.image"
+        const val STATE_REBUILT = "rebuilt"
+        const val STATE_STOPPED = "stopped"
+        const val STATE_GROUP = "group"
+        const val STATE_USB_DIR = "usbDir"
         const val ROW_BACK = 0
         const val ROW_FOLDER = 1
         const val ROW_FILE = 2

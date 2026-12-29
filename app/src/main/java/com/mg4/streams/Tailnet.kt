@@ -60,6 +60,12 @@ object Tailnet {
     private const val PREF_EXIT = "tailnet_exit"
     private const val HOSTNAME = "mg4-streams"
     private const val POLL_MS = 3_000L
+    /** While the relay is starting: a station is waiting for it, so notice at once when it's up. */
+    private const val START_POLL_MS = 500L
+    /** How long after starting to look that often. */
+    private const val START_POLL_FOR_MS = 60_000L
+    /** A wait shorter than this isn't worth a message. */
+    private const val TELL_AFTER_MS = 750L
 
     /** One thread for every Go call, so they never overlap or block the UI. */
     private val thread = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "tailnet").apply { isDaemon = true } }
@@ -101,17 +107,29 @@ object Tailnet {
     fun awaitReady() {
         if (!installed || mode == Mode.OFF || status.usable) return
         val began = now()
-        while (true) {
-            val kind = NetKind.current(app)
-            noteOnline(kind)
-            val since = onlineSince
-            val online = if (since == 0L) -1L else now() - since
-            if (!shouldWait(mode, kind, status, exitNodeName, online)) break
-            Thread.sleep(250)
+        var told = false
+        try {
+            while (true) {
+                val kind = NetKind.current(app)
+                noteOnline(kind)
+                val since = onlineSince
+                val online = if (since == 0L) -1L else now() - since
+                if (!shouldWait(mode, kind, status, exitNodeName, online)) break
+                if (!told && now() - began >= TELL_AFTER_MS) {
+                    told = true
+                    onWaiting?.invoke(true)
+                }
+                Thread.sleep(100)
+            }
+        } finally {
+            if (told) onWaiting?.invoke(false)
         }
         val waited = now() - began
         if (waited >= 250) PlayLog.add("Waited $waited ms for the relay: ${if (status.usable) "ready" else "not ready (${status.state}), going direct"}")
     }
+
+    /** Told (on a loading thread) when a stream starts and stops waiting for the relay. */
+    @Volatile var onWaiting: ((Boolean) -> Unit)? = null
 
     /** [onlineMs]: how long the head unit has been online; negative while offline. */
     internal fun shouldWait(mode: Mode, kind: NetKind, status: Status, exitNode: String, onlineMs: Long): Boolean =
@@ -255,12 +273,27 @@ object Tailnet {
         exitNodeName.takeIf { it.isNotEmpty() }?.let { name -> runCatching { n.setExitNode(name) } }
         if (!polling) {
             polling = true
-            thread.scheduleWithFixedDelay({ refresh() }, 0, POLL_MS, TimeUnit.MILLISECONDS)
+            startedAt = now()
+            PlayLog.add("Relay starting")
+            poll()
         }
         return n
     }
 
-    /** Never throws: an exception would cancel the scheduled refresh. */
+    /** When the node was started (monotonic ms). */
+    private var startedAt = 0L
+
+    /** On [thread]: refreshes the status, then again after [pollDelay]. */
+    private fun poll() {
+        refresh()
+        thread.schedule({ poll() }, pollDelay(mode, status, now() - startedAt), TimeUnit.MILLISECONDS)
+    }
+
+    internal fun pollDelay(mode: Mode, status: Status, sinceStartMs: Long): Long =
+        if (mode != Mode.OFF && !status.usable && status.state !in CANT_START && sinceStartMs < START_POLL_FOR_MS) START_POLL_MS
+        else POLL_MS
+
+    /** Never throws: an exception would end the polling. */
     private fun refresh() {
         runCatching { ensureSelector() }
         val before = inUse
@@ -280,8 +313,17 @@ object Tailnet {
                 proxyPort = o.optInt("proxyPort"),
             )
         }.getOrElse { Status(state = "Error", error = describe(it)) }
+        val s = status
+        val step = "${s.state}, exit node ${if (s.exitNode.isEmpty()) "not known yet" else if (s.exitOnline) "online" else "offline"}"
+        if (step != loggedStep) {
+            loggedStep = step
+            PlayLog.add("Relay: $step")
+        }
         if (inUse != before) PlayLog.add(if (inUse) "Relay now in use" else "Relay no longer in use (${status.state})")
     }
+
+    /** The relay's last state in [PlayLog], so a report shows which step was slow. */
+    private var loggedStep = ""
 
     private fun describe(t: Throwable): String = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
 

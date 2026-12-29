@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark: SnapeOS by night, and when SnapeOS is not installed. The look is chosen in SnapeLook.kt, not by Android. -->
+<resources>
+    <color name="bg">#090A16</color>
+    <color name="glow_blue">#1E2A6B</color>
+    <color name="glow_purple">#6A2780</color>
+    <color name="glow_orange">#A83A10</color>
+    <color name="card">#851E1E28</color>
+    <color name="card_light">#5778788C</color>
+    <color name="pressed">#8A78788C</color>
+    <color name="accent">#409CFF</color>
+    <color name="strong">#FFFFFF</color>
+    <color name="on_strong">#111114</color>
+    <color name="strong_pressed">#C6C7CF</color>
+    <color name="text">#FFFFFF</color>
+    <color name="text_dim">#B8EBEBF5</color>
+    <color name="warn">#FF9F0A</color>
+    <color name="warn_fill">#33FF9F0A</color>
+    <color name="window">#141520</color>
+    <color name="track">#29FFFFFF</color>
+    <color name="logo_plate">#00000000</color>
+    <color name="logo_frame">#00000000</color>
+    <color name="star">#FF9F0A</color>
+    <color name="dim_overlay">#73000000</color>
+</resources>

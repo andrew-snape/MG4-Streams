@@ -15,7 +15,7 @@ enum class Tab(val label: String) {
 
 /** What the grid shows within a tab: favourites, recently played (all tabs) or everything. */
 enum class Filter(val label: String) {
-    FAVOURITES("FAVOURITES"), RECENT("RECENT"), ALL("ALL");
+    FAVOURITES("Favourites"), RECENT("Recent"), ALL("All");
 
     companion object {
         fun fromName(name: String?): Filter? = values().firstOrNull { it.name == name }

@@ -44,6 +44,23 @@ class ReliabilityTest {
         assertFalse(wait(online = Tailnet.START_WAIT_MS))
     }
 
+    @Test fun looksOftenOnlyWhileTheRelayStarts() {
+        val starting = Tailnet.Status(state = "Starting")
+        val ready = Tailnet.Status(state = "Running", exitNode = "home", exitOnline = true, proxyPort = 1)
+        assertEquals(500L, Tailnet.pollDelay(Tailnet.Mode.CAR, starting, 1_000))
+        assertEquals(3_000L, Tailnet.pollDelay(Tailnet.Mode.CAR, ready, 1_000))
+        assertEquals(3_000L, Tailnet.pollDelay(Tailnet.Mode.CAR, starting, 60_000))
+        assertEquals(3_000L, Tailnet.pollDelay(Tailnet.Mode.CAR, Tailnet.Status(state = "NeedsLogin"), 1_000))
+        assertEquals(3_000L, Tailnet.pollDelay(Tailnet.Mode.OFF, starting, 1_000))
+    }
+
+    @Test fun followsTheLookSnapeOsPublishes() {
+        assertTrue(SnapeLook.parseLight("1,0,1,0,0,0,0,0,0,0,,0,1,0,0"))
+        assertFalse(SnapeLook.parseLight("1,0,0,0,0,0,0,0,0,0,,0,1,0,0"))
+        assertFalse(SnapeLook.parseLight(null))
+        assertFalse(SnapeLook.parseLight("1"))
+    }
+
     @Test fun logKeepsTheNewestWholeLines() {
         assertEquals("ccc\nddd\n", PlayLog.newestHalf("aaa\nbbb\nccc\nddd\n".let { "x$it" }))
     }
